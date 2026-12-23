@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 
+import gymnasium as gym
 import numpy as np
 import pytest
 from dacbench.benchmarks import GABenchmark
@@ -248,10 +250,6 @@ class TestSuccessRule:
 
     def test_baselines_work_on_wrapped_gym_env(self):
         """Baselines unwrap gymnasium wrappers instead of hitting deprecated attrs."""
-        import warnings
-
-        import gymnasium as gym
-
         env = gym.make("GA-v0")
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")

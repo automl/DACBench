@@ -7,6 +7,7 @@ from pathlib import Path
 
 import gymnasium as gym
 import numpy as np
+import pytest
 from dacbench.benchmarks import GABenchmark
 from dacbench.benchmarks.ga_benchmark import GA_DEFAULTS
 from dacbench.envs import GAEnv
@@ -55,8 +56,6 @@ class TestGABenchmark(unittest.TestCase):
 
     def test_custom_instance_set_preserved_and_conflict_rejected(self):
         """An explicit instance_set is used instead of the default CSV."""
-        import pytest
-
         custom = {0: {"size": 12, "initObj": 6}}
         bench = GABenchmark(config={"instance_set": custom})
         env = bench.get_environment()

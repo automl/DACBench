@@ -328,6 +328,7 @@ def random_policy(seed=0):
         episodes and two runs are only comparable if they reset identically.
 
     """
+
     def _make_rng():
         if seed is None:
             return np.random.default_rng()
