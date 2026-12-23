@@ -17,6 +17,7 @@ action_choices to reproduce the prior-art portfolio.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import ConfigSpace as CS  # noqa: N817
@@ -32,6 +33,8 @@ from dacbench.envs.ga import (
     OBS_DOMAINS,
     GAEnv,
 )
+
+logger = logging.getLogger(__name__)
 
 #: Observation variables and their history variants, derived from ``envs/ga.py``
 #: so that the benchmark info cannot drift from the environment.
@@ -108,36 +111,18 @@ class GABenchmark(AbstractBenchmark):
 
         self._isolate_defaults(self.config)
 
-        has_custom_set = bool(config and "instance_set" in config)
-        has_custom_path = bool(config and "instance_set_path" in config)
-        if has_custom_set and has_custom_path:
-            raise ValueError(
-                "ERROR: specify either 'instance_set' or 'instance_set_path', not both"
-            )
-        if has_custom_set:
-            if not self.config["instance_set"]:
-                raise ValueError("ERROR: empty instance set")
-            self.config["instance_set"] = {
-                key: objdict(val) for key, val in self.config["instance_set"].items()
-            }
-            first = next(iter(self.config["instance_set"].values()))
-            if "initObj" not in first:
-                raise ValueError(
-                    "ERROR: initial solution (initObj) must be specified in "
-                    "instance set"
-                )
-            if "size" not in first:
-                raise ValueError(
-                    "ERROR: problem size must be specified in instance set"
-                )
-            if self.config.get("test_set_path") and not (
-                config and "test_set" in config
-            ):
-                self.config["test_set"] = self._read_instance_file(
-                    self.config.test_set_path
-                )
+        supplied_set = config.get("instance_set") if config else None
+        if supplied_set is not None and "instance_set_path" not in config:
+            self._use_custom_instance_set(supplied_set)
         else:
+            # A constructed config holds both keys, so a reused config lands here.
             self.read_instance_set()
+            if supplied_set is not None and supplied_set != self.config.instance_set:
+                logger.warning(
+                    "The given instance_set differs from instance_set_path (%s) and "
+                    "is ignored. Omit instance_set_path to use a custom instance_set.",
+                    self.config.instance_set_path,
+                )
 
         # initialise action space
         cfg_space = CS.ConfigurationSpace()
@@ -251,13 +236,69 @@ class GABenchmark(AbstractBenchmark):
         instance_set = instance_df.to_dict(orient="index")
 
         assert len(instance_set.items()) > 0, "ERROR: empty instance set"
-        first = next(iter(instance_set.values()))
-        assert (
-            "initObj" in first
-        ), "ERROR: initial solution (initObj) must be specified in instance set"
-        assert "size" in first, "ERROR: problem size must be specified in instance set"
+        return GABenchmark._check_instances(instance_set)
 
+    @staticmethod
+    def _check_instances(instance_set):
+        """Check that every instance has the required keys; return them as objdicts."""
+        for key, inst in instance_set.items():
+            for name, meaning in (
+                ("initObj", "initial solution"),
+                ("size", "problem size"),
+            ):
+                if name not in inst:
+                    raise ValueError(
+                        f"ERROR: {meaning} ({name}) must be specified in instance "
+                        f"set, missing for instance {key!r}"
+                    )
         return {key: objdict(val) for key, val in instance_set.items()}
+
+    def _use_custom_instance_set(self, instance_set):
+        """Use ``instance_set`` instead of a file. ``instance_set_path`` is removed
+        from the config, which marks the set as custom when the config is reused
+        or saved.
+        """
+        if not instance_set:
+            raise ValueError("ERROR: empty instance set")
+
+        def to_python(value):
+            return value.item() if isinstance(value, np.generic) else value
+
+        self.config["instance_set"] = {
+            to_python(key): objdict({k: to_python(v) for k, v in inst.items()})
+            for key, inst in self._check_instances(instance_set).items()
+        }
+        del self.config["instance_set_path"]
+        if self.config.get("test_set_path") and "test_set" not in self.config:
+            self.config["test_set"] = self._read_instance_file(
+                self.config.test_set_path
+            )
+
+    def serialize_config(self):
+        """Serialize the config, including a custom instance set.
+
+        The base class drops ``instance_set`` because it can normally be read again
+        from ``instance_set_path``; a custom set has no such file.
+        """
+        conf = super().serialize_config()
+        if "instance_set_path" not in self.config:
+            conf["instance_set"] = {
+                key: dict(inst) for key, inst in self.config["instance_set"].items()
+            }
+        return conf
+
+    @classmethod
+    def from_json(cls, json_config):
+        """Get config from json; restores the integer instance ids of a custom set,
+        which JSON stores as strings.
+        """
+        bench = super().from_json(json_config)
+        if "instance_set_path" not in bench.config:
+            bench.config["instance_set"] = {
+                int(key) if key.isdecimal() else key: inst
+                for key, inst in bench.config["instance_set"].items()
+            }
+        return bench
 
     def read_instance_set(self):
         """Read instance set (and test set, if test_set_path is given) from file

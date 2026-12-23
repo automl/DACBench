@@ -54,21 +54,48 @@ class TestGABenchmark(unittest.TestCase):
         reloaded = GABenchmark.from_json(bench.to_json())
         assert reloaded.config.action_choices == [1, 2, 4]
 
-    def test_custom_instance_set_preserved_and_conflict_rejected(self):
-        """An explicit instance_set is used instead of the default CSV."""
-        custom = {0: {"size": 12, "initObj": 6}}
+    def test_custom_instance_set(self):
+        """A custom instance_set is used, also after config reuse and JSON."""
+        custom = {
+            0: {"size": 12, "initObj": 6},
+            np.int64(10): {"size": np.int64(14), "initObj": "random"},
+        }
         bench = GABenchmark(config={"instance_set": custom})
-        env = bench.get_environment()
-        env.reset(seed=0)
-        assert env.n == 12
-        assert env.x.fitness == 6
-        with pytest.raises(ValueError, match="not both"):
-            GABenchmark(
-                config={
-                    "instance_set": custom,
-                    "instance_set_path": "onemax_20.csv",
-                }
+        assert "instance_set_path" not in bench.config
+        for b in (
+            bench,
+            GABenchmark(config=bench.config),
+            GABenchmark.from_json(bench.to_json()),
+        ):
+            assert b.config.instance_set == custom
+            env = b.get_environment()
+            env.reset(seed=0, options={"instance_id": 0})
+            assert env.n == 12
+            assert env.x.fitness == 6
+            env.reset(seed=0, options={"instance_id": 10})
+            assert env.n == 14
+
+    def test_invalid_custom_instance_set(self):
+        """Empty sets and incomplete instances (not only the first) are rejected."""
+        with pytest.raises(ValueError, match="empty instance set"):
+            GABenchmark(config={"instance_set": {}})
+        for bad, name in (({"initObj": 3}, "size"), ({"size": 12}, "initObj")):
+            custom = {0: {"size": 12, "initObj": 6}, 1: bad}
+            with pytest.raises(ValueError, match=rf"\({name}\).*instance 1"):
+                GABenchmark(config={"instance_set": custom})
+
+    def test_config_reuse_with_instance_set_path(self):
+        """instance_set_path wins over instance_set, with a warning if they differ."""
+        name = "dacbench.benchmarks.ga_benchmark"
+        first = GABenchmark(config={"instance_set_path": "onemax_20.csv"})
+        with self.assertNoLogs(name, level="WARNING"):
+            second = GABenchmark(config=first.config)
+        assert second.config.instance_set == first.config.instance_set
+        with self.assertLogs(name, level="WARNING"):
+            third = GABenchmark(
+                config={**first.config, "instance_set_path": "onemax_50.csv"}
             )
+        assert third.config.instance_set[0].size == 50
 
     def test_read_instance_sets(self):
         """Every shipped instance set can be read."""

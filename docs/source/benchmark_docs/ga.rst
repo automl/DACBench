@@ -212,6 +212,10 @@ of one-bits, placed at random positions. For LeadingOnes, it is the number of le
 
 The sets can be regenerated with the ``sample_ga_instances.ipynb`` notebook.
 
+To use your own instances without a file, pass ``instance_set`` (a dict from instance id to
+``{"size": ..., "initObj": ...}``) in the config and omit ``instance_set_path``. If both are
+given, the file is used, and a warning is logged if the two differ.
+
 Baselines
 ---------
 
