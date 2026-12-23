@@ -15,11 +15,11 @@ ratio of 1.00 is optimistic (winner's curse). ``theory`` has no policy for the
 ``best_fixed``, ``success_rule`` and ``random``.
 
 The comparison is **paired**: every policy of a configuration -- including every
-constant action behind ``best_fixed`` -- runs in its own fresh environment, so
-episode ``k`` of each meets the same seed and therefore the same instance of the
-round-robin ladder; the table shows the effect of the policy, not of the instance
-draw. Episodes are driven directly (``env.reset`` / ``env.step``, no runner) in a
-test environment with a budget of ``cutoff = 10 n^2`` evaluations.
+constant action behind ``best_fixed`` -- runs in its own fresh environment over
+every ``(seed, instance_id)`` pair of the ladder; the table shows the effect of
+the policy, not of the instance draw. Episodes are driven directly
+(``env.reset`` / ``env.step``, no runner) in a test environment with a budget of
+``cutoff = 10 n^2`` evaluations.
 
 The default instance sets are the *ladders* (``onemax_{n}.csv``,
 ``leadingones_{n}.csv``, several initial solutions each) rather than the
@@ -101,7 +101,11 @@ def make_policy(name, problem, algorithm, seed):
     if name == "success_rule":
         return success_rule(algorithm=algorithm, initial_value=1, factor=1.5)
     if name == "random":
-        return random_policy(seed=seed)
+        # Derive a separate seed so the policy does not share the env RNG stream
+        policy_seed = int(
+            np.random.SeedSequence([int(seed), 0x5A17]).generate_state(1)[0]
+        )
+        return random_policy(seed=policy_seed)
     raise ValueError(f"Error: unknown policy {name!r}; expected one of {POLICIES}")
 
 
@@ -114,25 +118,26 @@ def confidence_interval(values):
 
 
 def run_policy(problem, n, algorithm, make, seeds):
-    """Run one policy over ``seeds``; return ``(evaluations, solved)``.
+    """Run one policy over every ``(seed, instance_id)`` pair.
 
     ``make`` is called per episode, so stateful policies start from scratch. The
-    environment is created here, once per policy, so that a configuration's
-    policies all meet the same (seed, instance) pairs.
+    environment is created here, once per policy, and every instance of the
+    ladder is evaluated for each seed so no instance is skipped by round-robin.
     """
     env = make_env(problem, n, algorithm)
     evals, solved = [], []
     for seed in seeds:
-        policy = make(seed)
-        policy.reset()
-        state, _ = env.reset(seed=seed)
-        while True:
-            action = policy(env, state)
-            state, _, terminated, truncated, _ = env.step(action)
-            if terminated or truncated:
-                break
-        evals.append(int(env.total_evals))
-        solved.append(bool(env.x.is_optimal()))
+        for inst_idx, inst_id in enumerate(env.instance_id_list):
+            policy = make(seed * len(env.instance_id_list) + inst_idx)
+            policy.reset()
+            state, _ = env.reset(seed=seed, options={"instance_id": inst_id})
+            while True:
+                action = policy(env, state)
+                state, _, terminated, truncated, _ = env.step(action)
+                if terminated or truncated:
+                    break
+            evals.append(int(env.total_evals))
+            solved.append(bool(env.x.is_optimal()))
     return evals, solved
 
 
@@ -174,12 +179,13 @@ def evaluate(problems, sizes, algorithms, seeds):
                 ]
                 best = min(range(len(fixed)), key=lambda i: np.mean(fixed[i][0]))
                 reference = float(np.mean(fixed[best][0]))
+                param = "r" if algorithm == "one_plus_one" else "lambda"
                 rows.append(
                     make_row(
                         problem,
                         n,
                         algorithm,
-                        f"best_fixed(r={ACTION_CHOICES[best]})",
+                        f"best_fixed({param}={ACTION_CHOICES[best]})",
                         *fixed[best],
                         reference,
                     )
@@ -233,15 +239,14 @@ def summary(problems, seeds, unavailable):
     """Return the footer lines printed below the table."""
     stems = ", ".join(sorted(INSTANCE_FILE_STEMS[problem] for problem in problems))
     lines = [
-        f"\n{len(seeds)} episode(s) per policy and configuration, evaluation budget "
-        f"cutoff = {CUTOFF_FACTOR} n^2, test mode, instance sets: {stems}. "
-        f"Every policy -- and every constant action behind 'best_fixed' -- ran in "
-        f"a fresh environment, so all of them saw the same (seed, instance) pairs. "
-        f"'ratio' is the mean evaluations of a policy relative to the best fixed "
-        f"action measured on these same seeds, which makes that action's own 1.00 "
-        f"optimistic. '95% CI' is a normal approximation, shown as '-' for a "
-        f"single episode; a single episode is one sample of a random search, so "
-        f"the table is indicative and not a measurement of the expected runtime."
+        f"\n{len(seeds)} seed(s) x all instances per policy and configuration, "
+        f"evaluation budget cutoff = {CUTOFF_FACTOR} n^2, test mode, instance "
+        f"sets: {stems}. Every policy -- and every constant action behind "
+        f"'best_fixed' -- ran in a fresh environment over every (seed, instance) "
+        f"pair. 'ratio' is the mean evaluations of a policy relative to the best "
+        f"fixed action measured on these same episodes, which makes that action's "
+        f"own 1.00 optimistic. '95% CI' is a normal approximation over the "
+        f"evaluated episodes (shown as '-' if fewer than two episodes)."
     ]
     if unavailable:
         combos = ", ".join(

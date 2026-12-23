@@ -234,13 +234,39 @@ class TestSuccessRule:
         assert actions == sorted(actions)
 
     def test_invalid_arguments(self):
-        """Unknown algorithms, weak factors and empty portfolios are rejected."""
+        """Unknown algorithms, weak factors, non-positive starts and bad portfolios."""
         with pytest.raises(ValueError, match="unknown algorithm"):
             success_rule("one_plus_two")
         with pytest.raises(ValueError, match="factor"):
             success_rule("one_plus_one", factor=1.0)
+        with pytest.raises(ValueError, match="initial_value"):
+            success_rule("one_plus_one", initial_value=0)
         with pytest.raises(ValueError, match="must not be empty"):
             success_rule("one_plus_one", action_choices=[])
+        with pytest.raises(ValueError, match="must be positive"):
+            success_rule("one_plus_one", action_choices=[0, 1, 2])
+
+    def test_baselines_work_on_wrapped_gym_env(self):
+        """Baselines unwrap gymnasium wrappers instead of hitting deprecated attrs."""
+        import warnings
+
+        import gymnasium as gym
+
+        env = gym.make("GA-v0")
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            state, _ = env.reset(seed=0)
+            t_pol = theory_policy("OneMax", "one_plus_one")
+            s_pol = success_rule("one_plus_one")
+            r_pol = random_policy(seed=0)
+            assert t_pol(env, state) == 0
+            assert s_pol(env, state) == 0
+            state, _, _, _, _ = env.step(0)
+            assert 0 <= s_pol(env, state) < env.action_space.n
+            random_actions = [r_pol(env, state) for _ in range(30)]
+            assert all(0 <= a < env.action_space.n for a in random_actions)
+            assert len(set(random_actions)) > 1
+        assert caught == []
 
     def test_runs_in_real_env_for_all_algorithms(self):
         """End-to-end: one short real episode per algorithm."""
@@ -466,7 +492,7 @@ class TestExampleScript:
             ["LeadingOne"], [50], ["one_plus_lambda_lambda"], [0]
         )
         assert len(unavailable) == 1
-        assert rows[0]["policy"].startswith("best_fixed(r=")
+        assert rows[0]["policy"].startswith("best_fixed(lambda=")
         assert {row["policy"] for row in rows[1:]} == {"success_rule", "random"}
         assert all(row["ratio"] is not None for row in rows)
 
@@ -487,8 +513,8 @@ class TestExampleScript:
 
             def reset(seed=None, **kwargs):
                 out = real_reset(seed=seed, **kwargs)
-                seen.setdefault(seed, []).append(
-                    (env.inst_id, int(env.x.fitness), env.x.data.tobytes())
+                seen.setdefault((seed, env.inst_id), []).append(
+                    (int(env.x.fitness), env.x.data.tobytes())
                 )
                 return out
 
@@ -498,9 +524,10 @@ class TestExampleScript:
         example.make_env = recording_make_env
         seeds = [0, 1]
         example.evaluate(["OneMax"], [20], ["one_plus_one"], seeds)
-        # five constant actions plus the three adaptive policies, per seed
-        for seed in seeds:
-            observations = seen[seed]
+        # all 5 instances of onemax_20.csv must be evaluated for every seed
+        assert len(seen) == len(seeds) * 5
+        # five constant actions plus the three adaptive policies, per (seed, instance)
+        for observations in seen.values():
             assert len(observations) == len(example.ACTION_CHOICES) + len(
                 example.POLICIES
             )
@@ -513,7 +540,7 @@ class TestExampleScript:
         text = "\n".join(lines)
         assert "onemax" in text
         assert "leadingones" not in text
-        assert "single episode" in text
+        assert "all instances" in text
 
     def test_summary_reports_an_absent_theory_policy(self):
         """The footer names the configuration without a theory policy."""

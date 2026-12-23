@@ -10,7 +10,8 @@ import numpy as np
 import pandas as pd
 import pytest
 from dacbench.benchmarks import GABenchmark
-from dacbench.envs.theory import OneMax
+from dacbench.envs.ga import mutate_independent
+from dacbench.envs.theory import LeadingOne, OneMax
 
 GA_INSTANCE_DIR = (
     Path(__file__).resolve().parents[2] / "dacbench" / "instance_sets" / "ga"
@@ -308,9 +309,22 @@ class TestGAEnv(unittest.TestCase):
                 env.step(action)
 
     def test_non_integral_portfolio_rejected(self):
-        """A portfolio of non-integer values is rejected at construction."""
-        with pytest.raises(ValueError, match="action_choices must be integers"):
-            make_env(action_choices=[2.5, 5])
+        """Empty, non-integer, boolean, or non-positive portfolios are rejected."""
+        with pytest.raises(ValueError, match="must not be empty"):
+            make_env(action_choices=[])
+        for bad in ([2.5, 5], [0, 2], [-1, 2], [True, 2]):
+            with pytest.raises(ValueError, match="action_choices must be integers"):
+                make_env(action_choices=bad)
+        bench = GABenchmark(config={"action_choices": [1, 2, 4]})
+        bench.config.action_choices = [1, 2]
+        with pytest.raises(ValueError, match="action_space.n"):
+            bench.get_environment()
+
+    def test_mutate_independent_rejects_nonpositive_p(self):
+        """mutate_independent rejects p <= 0 instead of looping forever."""
+        x = OneMax(10, rng=np.random.default_rng(0))
+        with pytest.raises(ValueError, match="p must be > 0"):
+            mutate_independent(x, p=0.0, n_childs=2, rng=np.random.default_rng(0))
 
     def test_unknown_reward_after_construction(self):
         """An unknown reward set later fails loudly instead of a silent default."""
@@ -405,7 +419,10 @@ class TestGAEnv(unittest.TestCase):
         env.step(0)
         s, _, _, _, _ = env.step(1)
         fx = env.history_fx
-        assert list(s) == [50, fx[-1], fx[-1] - fx[-2], fx[-1] / 50, 4, 4, 2, 4, fx[-2]]
+        assert list(s) == pytest.approx(
+            [50, fx[-1], fx[-1] - fx[-2], fx[-1] / 50, 4, 4, 2, 4, fx[-2]]
+        )
+        assert env.observation_space.contains(s)
         assert env.observation_space.shape == (9,)
 
     def test_return_order_and_logging(self):
@@ -432,6 +449,40 @@ class TestGAEnv(unittest.TestCase):
         assert not terminated
         assert info["values"]["steps"] == 3
         assert len(info["values"]["log_reward"]) == 3
+
+        # evaluation budget exhaustion sets truncated=True, terminated=False
+        env = make_env(
+            test_env=True,
+            algorithm="one_plus_lambda",
+            action_choices=[4],
+            cutoff=5,
+            instance_set_path="onemax_50.csv",
+        )
+        reset_to(env, 1, seed=0)  # initObj 0: cannot reach 50 in one step
+        _, _, terminated, truncated, _ = env.step(0)
+        assert env.total_evals == 5
+        assert truncated
+        assert not terminated
+
+        # finding the optimum on the budget-exhausting generation sets terminated=True
+        env = make_env(
+            test_env=True,
+            algorithm="one_plus_one",
+            action_choices=[1],
+            cutoff=2,
+            instance_set_path="onemax_20_easy.csv",
+        )
+        found_on_budget = False
+        for seed in range(200):
+            env.reset(seed=seed)
+            _, _, terminated, truncated, _ = env.step(0)
+            if env.x.is_optimal():
+                assert env.total_evals == 2
+                assert terminated
+                assert not truncated
+                found_on_budget = True
+                break
+        assert found_on_budget
 
     def test_reward_choices(self):
         """imp_minus_evals_scaling = (delta f - evals) / n."""
@@ -526,9 +577,13 @@ class TestBinaryProblem(unittest.TestCase):
             assert x.fitness == int(x.data.sum())
 
     def test_onemax_init_obj_range(self):
-        """OneMax supports initObj in [0, n]."""
+        """OneMax supports integer initObj in [0, n] and rejects fractions."""
         for k in [0, 7, 20]:
             x = OneMax(20, rng=np.random.default_rng(k), initObj=k)
             assert x.fitness == k
             assert x.is_optimal() == (k == 20)
             assert x.get_optimal() == 20
+        for cls in (OneMax, LeadingOne):
+            for bad in (0.5, "0.5", True, -1, 21):
+                with pytest.raises(ValueError, match="initObj"):
+                    cls(20, rng=np.random.default_rng(0), initObj=bad)

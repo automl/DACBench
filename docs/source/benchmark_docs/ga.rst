@@ -65,6 +65,7 @@ acceptance: the offspring replaces the parent if its fitness is at least as good
 For the (1+(λ,λ)) GA, evaluations are counted in a practice-aware way (Carvalho Pinto & Doerr 2018):
 a crossover child that is identical to one of its parents is not evaluated and is not counted.
 Hence a step uses at most 2λ evaluations. Set ``count_different_inds_only=False`` to count exactly 2λ evaluations per step.
+Note that the mutant x' is kept as incumbent on ties during crossover (only a strictly better crossover offspring replaces it), whereas Algorithm 5 of Carvalho Pinto & Doerr (2018) breaks ties uniformly at random.
 
 Action Space
 ------------
@@ -76,6 +77,9 @@ A continuous ``Box`` action space between ``min_action`` (default 1) and ``max_a
 (default: the largest n in the instance set) is only supported for ``one_plus_one``.
 The value r is truncated to an integer (e.g. 2.7 becomes 2) before it is used.
 Using a continuous action space with the λ-based algorithms raises a ``ValueError``.
+On mixed-size instance sets, an action can lie inside the ``Box`` (up to the largest n)
+yet exceed the current instance's n; it is then treated as out of range (ends the episode
+with reward -1e8 in a training env, or clips to n in a test env).
 
 Values outside of [1, n] and invalid action indices are treated differently in training and
 test environments. The training environment ends the episode with a reward of -1e8.
@@ -159,13 +163,21 @@ values, add 0.5 to ``imp`` and 0.5/evals to ``imp_div_evals``.
 Episodes
 --------
 
-An episode ends (``terminated``) when the optimum is found or the evaluation budget is used up.
-It is ``truncated`` when the number of steps reaches ``cutoff``.
+An episode ends with ``terminated=True`` when the optimum is found (or when a training
+environment receives an out-of-range action). It ends with ``truncated=True`` when the
+evaluation budget (``max_evals``) is reached or when the number of steps reaches ``cutoff``.
+If the optimum is found on the generation that reaches the budget, ``terminated`` is ``True``
+and ``truncated`` is ``False`` (unless ``cutoff`` was reached on the same step).
 Steps return the gymnasium order ``(obs, reward, terminated, truncated, info)``.
-The training environment uses a budget of 0.8·n² evaluations, like the Theory benchmark.
+The training environment uses a budget of 0.8·n² evaluations, like the Theory benchmark
+(note that for n ≥ 1200, the default step ``cutoff = 1e6`` can trigger before 0.8·n²).
 The test environment (``get_environment(test_env=True)``) uses ``cutoff`` instead (default 1e6);
 if the config provides a ``test_set_path``, that environment is additionally switched to the
 test instance set. ``gym.make("GA-v0")`` returns a *training* environment.
+
+Because one step runs a full generation, the final generation of a λ-based algorithm can
+overshoot ``max_evals`` by up to 2λ − 1 evaluations (e.g. up to 55 evaluations at a budget
+of 30 with λ = 16).
 
 The environment attribute ``total_evals`` counts every evaluation of an episode, **including
 the initial solution** (it is 1 directly after ``reset``), while a reward only counts the
@@ -173,6 +185,11 @@ evaluations of the step it belongs to. For example a step with λ = 4 adds 4 to
 ``total_evals``. The initial solution consumes one evaluation, so a test episode has
 ``cutoff − 1`` evaluations left to spend on steps: at most ``cutoff − 1`` steps of the
 (1+1) EA, fewer steps of a population-based algorithm.
+
+Note on ``gymnasium.utils.env_checker.check_env``: with the default round-robin instance
+progression (inherited from ``AbstractEnv``), calling ``reset(seed=s)`` twice advances to
+the next instance, so ``check_env``'s seed-determinism check fails; it passes with a single
+instance or ``instance_update_func="no_progression"``.
 
 Like the Theory benchmark, ``GABenchmark`` has no ``get_benchmark(seed=...)`` method, so
 ``run_dacbench`` skips it in multi-benchmark sweeps; construct the benchmark directly in
@@ -214,22 +231,20 @@ Baselines
     and clipped to the largest value when the formula exceeds it.
   - OneMax, (1+1) EA: constant ``r = 1``, i.e. p = 1/n, the optimal mutation rate for
     OneMax and linear functions (Doerr 2020, arXiv:1801.06733).
-  - OneMax, (1+λ) EA: constant λ = 1. A generation with λ children costs λ times as much
-    and improves λ times as often, so parallelism does not buy evaluations on OneMax.
-    This is a heuristic: no published analysis covers that operator.
-  - LeadingOne, (1+1) EA: constant ``r = 1``. The best published *fixed* rate is
-    p ≈ 1.59/n (Böttcher, Doerr & Neumann, PPSN 2010; Doerr 2019, arXiv:1801.04487), i.e. a
-    nominal r = 1.59, and the portfolio offers r = 1 or r = 2. The environment conditions
-    on flipping at least one bit, which raises the expected number of flipped bits from r
-    to r / (1 − e^(−r)): 1.58 at r = 1 and 2.31 at r = 2. r = 1 therefore matches the
-    published rate, and paired full-episode runs on the shipped ladders agree (730 instead
-    of 1116 evaluations at n = 50, 3026 instead of 4092 at n = 100, 20 seeds each).
-  - LeadingOne, (1+λ) EA: constant λ = 1. No published analysis covers that operator, and
-    its mutation rate is fixed at p = 1/n, so λ = 1 (that is, the (1+1) EA) is the
-    smallest admissible population. Measured, a constant λ = 2 is slightly cheaper on the
-    ladders (653 vs 730 evaluations at n = 50).
-  - LeadingOne, (1+(λ,λ)) GA: raises a ``ValueError``, because there is no published
-    runtime analysis of that operator on LeadingOnes.
+  - OneMax, (1+λ) EA: constant λ = 1. Increasing λ does not reduce total fitness
+    evaluations (Jansen, De Jong & Wegener 2005; their analysis uses standard bit
+    mutation without zero-flip resampling).
+  - LeadingOne, (1+1) EA: constant ``r = 1``. The published optimal fixed rate
+    p ≈ 1.59/n (Böttcher, Doerr & Neumann, PPSN 2010; Doerr 2019, arXiv:1801.04487)
+    applies to the unconditioned (1+1) EA. Because this environment conditions on
+    flipping at least one bit ((1+1) EA\ :sub:`>0`), the optimal fixed rate tends to 0
+    (approaching single-bit flips), so ``r = 1`` is the best admissible integer.
+  - LeadingOne, (1+λ) EA: constant λ = 1, the smallest admissible population; larger λ
+    does not reduce total evaluations (Jansen, De Jong & Wegener 2005, for standard bit
+    mutation).
+  - LeadingOne, (1+(λ,λ)) GA: raises a ``ValueError``. Antipov, Doerr & Karavaev
+    (FOGA 2019) prove Θ(n²) evaluations for any λ ∈ [1, n/2] and for any dynamic choice
+    of λ, so no theorem singles out a single optimal parameter choice here.
 
 - ``success_rule(algorithm)``: the one-fifth success rule. For ``one_plus_one`` the
   mutation strength follows r ← r·F after an improvement and r ← r·F^(−1/4) otherwise
@@ -252,8 +267,9 @@ episode (``env.c_step == 0`` or a drop of the fitness); ``theory_policy`` is sta
 
 **No reference policy tables ship with this benchmark.** Unlike the Theory benchmark (RLS
 on LeadingOnes, where the optimal flip radius is known in closed form and computed by
-``TheoryOptimalAgent``), there is no published runtime analysis of the (1+(λ,λ)) GA on
-LeadingOnes, and no finite-horizon optimal policy is shipped for any combination. A
+``TheoryOptimalAgent``), no finite-horizon optimal policy is shipped for any combination
+(and for the (1+(λ,λ)) GA on LeadingOnes, Antipov, Doerr & Karavaev 2019 show Θ(n²)
+runtime across λ ∈ [1, n/2] and dynamic λ). A
 learned policy is therefore compared against the **best fixed action measured in the
 run**, as the cited prior work does (Biedenkapp, Dang, Krejca, Hutter & Doerr, GECCO 2022,
 arXiv:2202.03259).
@@ -288,6 +304,8 @@ Theory benchmark replaced it. This benchmark brings a GA benchmark back to DACBe
 References:
 
 - B. Doerr, C. Doerr, F. Ebel. *From black-box complexity to designing new genetic algorithms.* Theoretical Computer Science, 2015.
+- D. Antipov, B. Doerr, V. Karavaev. *A tight runtime analysis for the (1+(λ,λ)) GA on LeadingOnes.* FOGA 2019. DOI 10.1145/3299904.3340317.
+- T. Jansen, K. A. De Jong, I. Wegener. *On the choice of the offspring population size in evolutionary algorithms.* Evolutionary Computation 13(4):413–440, 2005. DOI 10.1162/106365605774666921.
 - B. Doerr. *Probabilistic tools for the analysis of randomized optimization heuristics.*
   In *Theory of Evolutionary Computation*, Springer, 2020. arXiv:1801.06733.
 - B. Doerr. *Better runtime guarantees via stochastic domination.* Theoretical Computer

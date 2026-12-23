@@ -46,6 +46,13 @@ class TestGABenchmark(unittest.TestCase):
         assert second.config.reward_range == GA_DEFAULTS["reward_range"]
         assert second.config.reward_range is not GA_DEFAULTS["reward_range"]
 
+    def test_numpy_action_choices_serializes_to_json(self):
+        """Numpy integer portfolios are converted to Python ints for to_json()."""
+        bench = GABenchmark(config={"action_choices": np.array([1, 2, 4])})
+        assert all(type(v) is int for v in bench.config.action_choices)
+        reloaded = GABenchmark.from_json(bench.to_json())
+        assert reloaded.config.action_choices == [1, 2, 4]
+
     def test_read_instance_sets(self):
         """Every shipped instance set can be read."""
         files = sorted(GA_INSTANCE_DIR.glob("*.csv"))
@@ -120,11 +127,13 @@ class TestGABenchmark(unittest.TestCase):
         assert env.history_r[-1] == 2
 
     def test_gym_make(self):
-        """The auto-registered GA-v0 env can be reset and stepped."""
+        """The auto-registered GA-v0 env passes observation-space checks."""
         env = gym.make("GA-v0")
         s, _ = env.reset(seed=0)
         assert len(s) == 2
+        assert env.observation_space.contains(s)
         s, _, terminated, truncated, _ = env.step(0)
         assert len(s) == 2
+        assert env.observation_space.contains(s)
         assert isinstance(terminated, bool)
         assert isinstance(truncated, bool)

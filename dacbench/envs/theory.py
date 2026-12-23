@@ -295,7 +295,11 @@ class LeadingOne(BinaryProblem):
         if initObj is None:
             super().__init__(n=n, rng=rng)
         else:
-            init_obj = int(initObj)
+            if isinstance(initObj, bool) or not float(initObj).is_integer():
+                raise ValueError(
+                    f"initObj must be an integer in [0, {n}], got {initObj!r}"
+                )
+            init_obj = int(float(initObj))
             if not 0 <= init_obj <= n:
                 raise ValueError(f"initObj must be in [0, {n}], got {initObj}")
             self.data = rng.choice([True, False], size=n)
@@ -339,7 +343,6 @@ class LeadingOne(BinaryProblem):
     def get_fitness_after_crossover(self, xprime, locs_x, locs_xprime):
         """Return fitness after crossover."""
         child = self.combine(xprime, locs_xprime)
-        child.eval()
         return child.fitness
 
 
@@ -400,7 +403,11 @@ class OneMax(BinaryProblem):
         if initObj is None:
             super().__init__(n=n, rng=rng)
         else:
-            k = int(initObj)
+            if isinstance(initObj, bool) or not float(initObj).is_integer():
+                raise ValueError(
+                    f"initObj must be an integer in [0, {n}], got {initObj!r}"
+                )
+            k = int(float(initObj))
             if not 0 <= k <= n:
                 raise ValueError(f"initObj must be in [0, {n}], got {k}")
             self.data = np.zeros(n, dtype=bool)

@@ -22,8 +22,8 @@
   EA and the (1+lambda) EA on OneMax, the fitness-dependent
   `lambda = round(sqrt(n / max(1, n - f(x))))` of Doerr, Doerr & Ebel (TCS 2015)
   for the (1+(lambda,lambda)) GA on OneMax, and `r = 1` / `lambda = 1` for
-  LeadingOne, where `r = 1` matches the published fixed rate `p ~ 1.59/n` once the
-  environment's conditioning on at least one flipped bit is accounted for),
+  LeadingOne, where `r = 1` is the best admissible integer under zero-flip
+  resampling),
   `success_rule`, the one-fifth success rule of Rechenberg (1973) / Kern et al.
   (2004) for the mutation strength and of Doerr & Doerr (GECCO'15,
   Algorithmica'18) for `lambda`, and `random_policy`. No reference-policy tables

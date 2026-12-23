@@ -125,6 +125,8 @@ def mutate_independent(x, p, n_childs, rng):
         number of evaluations (``n_childs``)
 
     """
+    if p <= 0:
+        raise ValueError(f"Error: mutation rate p must be > 0, got {p}")
     best_obj = -1
     best_locs = None
     n_ties = 0
@@ -207,10 +209,23 @@ class GAEnv(AbstractEnv):
                     "Error: action_choices must be specified in benchmark's config"
                 )
             self.action_choices = list(config.action_choices)
-            if not all(float(value).is_integer() for value in self.action_choices):
+            if not self.action_choices:
+                raise ValueError("Error: action_choices must not be empty")
+            if not all(
+                not isinstance(value, bool)
+                and np.isfinite(value)
+                and float(value).is_integer()
+                and value >= 1
+                for value in self.action_choices
+            ):
                 raise ValueError(
-                    "Error: action_choices must be integers, got "
+                    "Error: action_choices must be integers >= 1, got "
                     f"{self.action_choices}"
+                )
+            if self.action_space.n != len(self.action_choices):
+                raise ValueError(
+                    f"Error: action_space.n ({self.action_space.n}) must equal "
+                    f"len(action_choices) ({len(self.action_choices)})"
                 )
         self.count_different_inds_only = config.get("count_different_inds_only", True)
 
@@ -330,7 +345,10 @@ class GAEnv(AbstractEnv):
 
     def get_state(self):
         """Return state."""
-        return np.asarray([f() for f in self.state_functions])
+        return np.asarray(
+            [f() for f in self.state_functions],
+            dtype=self.observation_space.dtype,
+        )
 
     def _get_action_value(self, action):
         """Map an action to its value (r or lambda).
@@ -461,7 +479,9 @@ class GAEnv(AbstractEnv):
             self.total_evals += n_evals
 
             # check stopping criteria
-            terminated = (self.total_evals >= self.max_evals) or (self.x.is_optimal())
+            terminated = bool(self.x.is_optimal())
+            if not terminated and self.total_evals >= self.max_evals:
+                truncated = True
 
             reward = self._get_reward(fitness_before_update, n_evals)
 

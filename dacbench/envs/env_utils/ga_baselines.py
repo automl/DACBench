@@ -40,8 +40,15 @@ References:
 - Mutation rate of the (1+1) EA on OneMax: Doerr, "Probabilistic tools for the
   analysis of randomized optimization heuristics", Springer 2020, arXiv:1801.06733.
 - Mutation rate of the (1+1) EA on LeadingOnes: Boettcher, Doerr & Neumann, PPSN
-  2010 (``p ~ 1.59/n``); Doerr, "Better runtime guarantees via stochastic
-  domination", Theoretical Computer Science 773:115-137, 2019, arXiv:1801.04487.
+  2010 (``p ~ 1.59/n`` for the unconditioned (1+1) EA); Doerr, "Better runtime
+  guarantees via stochastic domination", Theoretical Computer Science
+  773:115-137, 2019, arXiv:1801.04487.
+- (1+lambda) EA on OneMax and LeadingOnes: Jansen, De Jong & Wegener,
+  "On the choice of the offspring population size in evolutionary algorithms",
+  Evolutionary Computation 13(4):413-440, 2005, DOI 10.1162/106365605774666921.
+- (1+(lambda,lambda)) GA on LeadingOnes: Antipov, Doerr & Karavaev, "A tight
+  runtime analysis for the (1+(lambda,lambda)) GA on LeadingOnes", FOGA 2019,
+  DOI 10.1145/3299904.3340317.
 """
 
 from __future__ import annotations
@@ -86,13 +93,20 @@ def _map_choice_to_index(env, choice, choices=None):
     natural metric). ``choices`` defaults to ``env.action_choices``; without that
     list (continuous action space) the value is rounded to an integer.
     """
+    base = getattr(env, "unwrapped", env)
     if choices is None:
-        choices = getattr(env, "action_choices", None)
+        choices = getattr(base, "action_choices", None)
     if choices is None:
         # continuous action space (only ``one_plus_one``): the policy values are
         # integers, so the raw value is the action
         return round(float(choice))
     choices = np.asarray(choices, dtype=float)
+    if choices.size == 0:
+        raise ValueError("Error: action_choices must not be empty")
+    if np.any(choices <= 0):
+        raise ValueError(
+            f"Error: action_choices must be positive, got {choices.tolist()}"
+        )
     match = np.flatnonzero(np.isclose(choices, choice))
     if match.size:
         return int(match[0])
@@ -112,25 +126,25 @@ def theory_policy(problem, algorithm):
     do not give the optimal finite-horizon policy.
 
     - ``one_plus_one`` / OneMax: ``r = 1`` (``p = 1/n``), the optimal rate.
-    - ``one_plus_lambda`` / OneMax: ``lambda = 1``. ``lambda`` children cost
-      ``lambda`` times as much and improve ``lambda`` times as often, so
-      parallelism does not buy evaluations here; a heuristic, not a theorem.
+    - ``one_plus_lambda`` / OneMax: ``lambda = 1``. Larger ``lambda`` does not
+      reduce total fitness evaluations (Jansen, De Jong & Wegener 2005; their
+      analysis uses standard bit mutation without zero-flip resampling).
     - ``one_plus_lambda_lambda`` / OneMax: ``round(sqrt(n / max(1, n - f(x))))``,
       mapped to the nearest portfolio value in log space and clipped at the top
       (the formula grows like ``sqrt(n)`` near the optimum).
-    - ``one_plus_one`` / LeadingOne: ``r = 1``. The best published *fixed* rate is
-      ``p ~ 1.59/n``, a nominal ``r = 1.59``, but this environment conditions on
-      flipping at least one bit, which raises the expected number of flipped bits
-      to ``r / (1 - exp(-r))``: 1.58 at ``r = 1`` and 2.31 at ``r = 2``. ``r = 1``
-      therefore matches the published rate; paired measurements on the shipped
-      ladders agree (730 instead of 1116 evaluations at n = 50, 3026 instead of
-      4092 at n = 100).
+    - ``one_plus_one`` / LeadingOne: ``r = 1``. The published optimal fixed rate
+      ``p ~ 1.59/n`` (Boettcher, Doerr & Neumann 2010) applies to the
+      unconditioned (1+1) EA. Because this environment conditions on flipping at
+      least one bit ((1+1) EA_{>0}), the optimal fixed rate tends to 0
+      (approaching single-bit flips), so ``r = 1`` is the best admissible
+      integer.
     - ``one_plus_lambda`` / LeadingOne: ``lambda = 1``, the smallest admissible
-      population (``lambda > 1`` multiplies the per-generation cost); no analysis
-      covers this combination. It is a baseline, not an optimum: measured, a
-      constant ``lambda = 2`` is cheaper on the LeadingOne ladders.
-    - ``one_plus_lambda_lambda`` / LeadingOne: raises ``ValueError``, because there
-      is no published analysis of that operator on LeadingOnes.
+      population; larger ``lambda`` does not reduce total evaluations (Jansen,
+      De Jong & Wegener 2005, for standard bit mutation).
+    - ``one_plus_lambda_lambda`` / LeadingOne: raises ``ValueError``. Antipov,
+      Doerr & Karavaev (FOGA 2019) prove Theta(n^2) evaluations for any
+      ``lambda`` in ``[1, n/2]`` and for any dynamic choice of ``lambda``, so no
+      theorem singles out one optimal parameter choice here.
 
     Parameters
     ----------
@@ -156,9 +170,11 @@ def theory_policy(problem, algorithm):
     if problem_stem == "leadingones" and algorithm == "one_plus_lambda_lambda":
         raise ValueError(
             "Error: no theory policy for the (1+(lambda,lambda)) GA on "
-            "LeadingOne: there is no published runtime analysis of that "
-            "operator on LeadingOnes. Use success_rule, or measure the best "
-            "fixed action in your run."
+            "LeadingOne: Antipov, Doerr & Karavaev (FOGA 2019) prove "
+            "Theta(n^2) evaluations for lambda in [1, n/2] and for any "
+            "dynamic lambda, so no theorem singles out a single optimal "
+            "parameter choice. Use success_rule, or measure the best fixed "
+            "action in your run."
         )
 
     # constant action value, or ``None`` for the fitness-dependent GA rule
@@ -172,12 +188,13 @@ def theory_policy(problem, algorithm):
 
     def policy(env, state):
         # API: env.n, env.x.fitness, env.action_choices
+        base = getattr(env, "unwrapped", env)
         if constant is not None:
-            return _map_choice_to_index(env, constant)
-        n = int(env.n)
-        fitness = int(env.x.fitness)
+            return _map_choice_to_index(base, constant)
+        n = int(base.n)
+        fitness = int(base.x.fitness)
         value = round(sqrt(n / max(1, n - fitness)))
-        return _map_choice_to_index(env, value)
+        return _map_choice_to_index(base, value)
 
     policy.reset = lambda: None
     return policy
@@ -232,10 +249,17 @@ def success_rule(algorithm, action_choices=None, initial_value=1, factor=1.5):
         )
     if factor <= 1:
         raise ValueError(f"Error: factor must be > 1, got {factor}")
+    if initial_value <= 0:
+        raise ValueError(f"Error: initial_value must be > 0, got {initial_value}")
     if action_choices is not None:
         action_choices = np.asarray(action_choices, dtype=float)
         if action_choices.size == 0:
             raise ValueError("Error: action_choices must not be empty")
+        if np.any(action_choices <= 0):
+            raise ValueError(
+                "Error: action_choices must be positive, got "
+                f"{action_choices.tolist()}"
+            )
 
     state_ = {"value": float(initial_value), "last_fitness": None}
 
@@ -245,15 +269,16 @@ def success_rule(algorithm, action_choices=None, initial_value=1, factor=1.5):
 
     def policy(env, state):
         # API: env.c_step, env.x.fitness, env.action_choices, env.n
+        base = getattr(env, "unwrapped", env)
         choices = action_choices
         if choices is None:
-            env_choices = getattr(env, "action_choices", None)
+            env_choices = getattr(base, "action_choices", None)
             if env_choices is not None:
                 choices = np.asarray(env_choices, dtype=float)
 
-        fitness = int(env.x.fitness)
+        fitness = int(base.x.fitness)
         fresh_episode = (
-            getattr(env, "c_step", 0) == 0
+            getattr(base, "c_step", 0) == 0
             or state_["last_fitness"] is None
             or fitness < state_["last_fitness"]
         )
@@ -273,13 +298,13 @@ def success_rule(algorithm, action_choices=None, initial_value=1, factor=1.5):
 
         value = state_["value"]
         if choices is None:
-            n = getattr(env, "n", None)
+            n = getattr(base, "n", None)
             value = value if n is None else float(np.clip(value, 1, n))
             state_["value"] = value
             return round(value)
         value = float(np.clip(value, choices.min(), choices.max()))
         state_["value"] = value
-        return _map_choice_to_index(env, value, choices)
+        return _map_choice_to_index(base, value, choices)
 
     policy.reset = reset
     return policy
@@ -311,10 +336,11 @@ def random_policy(seed=0):
 
     def policy(env, state):
         # API: env.action_choices, env.n
-        choices = getattr(env, "action_choices", None)
+        base = getattr(env, "unwrapped", env)
+        choices = getattr(base, "action_choices", None)
         if choices is None:
             # continuous action space (only ``one_plus_one``): sample r in [1, n]
-            n = max(1, int(getattr(env, "n", 1) or 1))
+            n = max(1, int(getattr(base, "n", 1) or 1))
             return int(rng.integers(1, n + 1))
         return int(rng.integers(len(choices)))
 

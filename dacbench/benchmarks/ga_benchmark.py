@@ -90,7 +90,10 @@ class GABenchmark(AbstractBenchmark):
         safe to call multiple times.
         """
         config["benchmark_info"] = objdict(config["benchmark_info"])
-        config["action_choices"] = list(config["action_choices"])
+        config["action_choices"] = [
+            v.item() if isinstance(v, np.generic) else v
+            for v in config["action_choices"]
+        ]
         config["reward_range"] = list(config["reward_range"])
 
     def __init__(self, config=None):
@@ -120,6 +123,8 @@ class GABenchmark(AbstractBenchmark):
                 "discrete action space"
             )
             n_acts = len(self.config["action_choices"])
+            if n_acts == 0:
+                raise ValueError("ERROR: action_choices must not be empty")
             if n_acts == 1:
                 # ConfigSpace rejects integer ranges with lower == upper
                 action = CSH.CategoricalHyperparameter(name="", choices=[0])
