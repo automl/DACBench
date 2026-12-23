@@ -328,11 +328,17 @@ def random_policy(seed=0):
         episodes and two runs are only comparable if they reset identically.
 
     """
-    rng = np.random.default_rng(seed)
+    def _make_rng():
+        if seed is None:
+            return np.random.default_rng()
+        # Salt the seed so random_policy(seed) does not share env.reset(seed)'s stream
+        return np.random.default_rng(np.random.SeedSequence([int(seed), 0x5A17]))
+
+    rng = _make_rng()
 
     def reset():
         nonlocal rng
-        rng = np.random.default_rng(seed)
+        rng = _make_rng()
 
     def policy(env, state):
         # API: env.action_choices, env.n

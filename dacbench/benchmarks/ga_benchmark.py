@@ -108,7 +108,36 @@ class GABenchmark(AbstractBenchmark):
 
         self._isolate_defaults(self.config)
 
-        self.read_instance_set()
+        has_custom_set = bool(config and "instance_set" in config)
+        has_custom_path = bool(config and "instance_set_path" in config)
+        if has_custom_set and has_custom_path:
+            raise ValueError(
+                "ERROR: specify either 'instance_set' or 'instance_set_path', not both"
+            )
+        if has_custom_set:
+            if not self.config["instance_set"]:
+                raise ValueError("ERROR: empty instance set")
+            self.config["instance_set"] = {
+                key: objdict(val) for key, val in self.config["instance_set"].items()
+            }
+            first = next(iter(self.config["instance_set"].values()))
+            if "initObj" not in first:
+                raise ValueError(
+                    "ERROR: initial solution (initObj) must be specified in "
+                    "instance set"
+                )
+            if "size" not in first:
+                raise ValueError(
+                    "ERROR: problem size must be specified in instance set"
+                )
+            if self.config.get("test_set_path") and not (
+                config and "test_set" in config
+            ):
+                self.config["test_set"] = self._read_instance_file(
+                    self.config.test_set_path
+                )
+        else:
+            self.read_instance_set()
 
         # initialise action space
         cfg_space = CS.ConfigurationSpace()

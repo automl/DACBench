@@ -249,6 +249,12 @@ class GAEnv(AbstractEnv):
         self.obs_var_names = [
             s.strip() for s in config.observation_description.split(",")
         ]
+        if self.observation_space.shape != (len(self.obs_var_names),):
+            raise ValueError(
+                f"Error: observation_space.shape ({self.observation_space.shape}) "
+                f"must equal ({len(self.obs_var_names)},) for "
+                f"observation_description={self.obs_description!r}"
+            )
 
         # functions to get values of the current state from histories
         # (see reset() function for those history variables)

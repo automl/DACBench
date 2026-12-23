@@ -101,11 +101,7 @@ def make_policy(name, problem, algorithm, seed):
     if name == "success_rule":
         return success_rule(algorithm=algorithm, initial_value=1, factor=1.5)
     if name == "random":
-        # Derive a separate seed so the policy does not share the env RNG stream
-        policy_seed = int(
-            np.random.SeedSequence([int(seed), 0x5A17]).generate_state(1)[0]
-        )
-        return random_policy(seed=policy_seed)
+        return random_policy(seed=seed)
     raise ValueError(f"Error: unknown policy {name!r}; expected one of {POLICIES}")
 
 

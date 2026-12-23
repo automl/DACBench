@@ -176,7 +176,7 @@ if the config provides a ``test_set_path``, that environment is additionally swi
 test instance set. ``gym.make("GA-v0")`` returns a *training* environment.
 
 Because one step runs a full generation, the final generation of a λ-based algorithm can
-overshoot ``max_evals`` by up to 2λ − 1 evaluations (e.g. up to 55 evaluations at a budget
+overshoot ``max_evals`` by up to 2λ − 1 evaluations (e.g. up to 61 evaluations at a budget
 of 30 with λ = 16).
 
 The environment attribute ``total_evals`` counts every evaluation of an episode, **including

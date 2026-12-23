@@ -53,6 +53,24 @@ class TestGABenchmark(unittest.TestCase):
         reloaded = GABenchmark.from_json(bench.to_json())
         assert reloaded.config.action_choices == [1, 2, 4]
 
+    def test_custom_instance_set_preserved_and_conflict_rejected(self):
+        """An explicit instance_set is used instead of the default CSV."""
+        import pytest
+
+        custom = {0: {"size": 12, "initObj": 6}}
+        bench = GABenchmark(config={"instance_set": custom})
+        env = bench.get_environment()
+        env.reset(seed=0)
+        assert env.n == 12
+        assert env.x.fitness == 6
+        with pytest.raises(ValueError, match="not both"):
+            GABenchmark(
+                config={
+                    "instance_set": custom,
+                    "instance_set_path": "onemax_20.csv",
+                }
+            )
+
     def test_read_instance_sets(self):
         """Every shipped instance set can be read."""
         files = sorted(GA_INSTANCE_DIR.glob("*.csv"))

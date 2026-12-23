@@ -315,9 +315,20 @@ class TestRandomPolicy:
     def test_different_seeds_differ(self):
         """Different seeds give different sequences."""
         env = FakeEnv()
-        a = [random_policy(seed=0)(env, None) for _ in range(50)]
-        b = [random_policy(seed=1)(env, None) for _ in range(50)]
+        p0 = random_policy(seed=0)
+        p1 = random_policy(seed=1)
+        a = [p0(env, None) for _ in range(50)]
+        b = [p1(env, None) for _ in range(50)]
         assert a != b
+
+    def test_independent_of_env_rng_stream(self):
+        """random_policy(seed) does not share the raw SeedSequence(seed) stream."""
+        env = FakeEnv()
+        policy = random_policy(seed=42)
+        policy_seq = [policy(env, None) for _ in range(30)]
+        env_rng = np.random.default_rng(42)
+        env_seq = [int(env_rng.integers(len(PORTFOLIO))) for _ in range(30)]
+        assert policy_seq != env_seq
 
     def test_continuous_action_space(self):
         """Without a portfolio a mutation strength in [1, n] is sampled."""

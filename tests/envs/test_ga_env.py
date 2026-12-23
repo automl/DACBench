@@ -404,6 +404,10 @@ class TestGAEnv(unittest.TestCase):
         for name in ["foo", "r_{t-5}", "delta_f(x)_{t-1}"]:
             with pytest.raises(ValueError, match="invalid state variable"):
                 make_env(observation_description=f"n, {name}")
+        bench = GABenchmark()
+        bench.config.observation_description = "n, f(x), delta_f(x)"
+        with pytest.raises(ValueError, match="observation_space.shape"):
+            bench.get_environment()
 
     def test_observation_variables(self):
         """All observation variables are computed from the histories."""
